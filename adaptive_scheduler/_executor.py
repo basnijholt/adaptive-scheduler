@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import cloudpickle
-from adaptive import SequenceLearner
+from adaptive import BaseLearner, SequenceLearner
 
 import adaptive_scheduler
 
@@ -124,11 +124,11 @@ class SlurmTask(Future):
         return None
 
     @functools.cached_property
-    def _learner_and_fname(self) -> tuple[SequenceLearner, str | Path]:
+    def _learner_and_fname(self) -> tuple[BaseLearner, str | Path]:
         idx_learner, _ = self.task_id
         run_manager = self.executor._run_manager
         assert run_manager is not None, "RunManager not initialized"
-        learner: SequenceLearner = run_manager.learners[idx_learner]  # type: ignore[index]
+        learner = run_manager.learners[idx_learner]
         fname = run_manager.fnames[idx_learner]
         return learner, fname
 
@@ -394,7 +394,7 @@ class SlurmExecutor(AdaptiveSchedulerExecutorBase):
                 for learner_idx, learner in enumerate(self._run_manager.learners):
                     await self._check_and_update_learner(learner_idx, learner)
 
-    async def _check_and_update_learner(self, learner_idx: int, learner: SequenceLearner) -> None:
+    async def _check_and_update_learner(self, learner_idx: int, learner: BaseLearner) -> None:
         """Check a learner file and update all pending tasks for that learner."""
         if learner_idx not in self._pending_tasks:
             return
@@ -443,11 +443,11 @@ class SlurmExecutor(AdaptiveSchedulerExecutorBase):
     def _to_learners(
         self,
     ) -> tuple[
-        list[SequenceLearner],
+        list[BaseLearner],
         list[Path],
         dict[tuple[int, int], tuple[int, int]],
     ]:
-        learners = []
+        learners: list[BaseLearner] = []
         fnames = []
         task_mapping = {}
         learner_idx = 0
@@ -570,7 +570,7 @@ class SlurmExecutor(AdaptiveSchedulerExecutorBase):
 
 def _update_pending_tasks(
     pending_tasks: list[SlurmTask],
-    learner: SequenceLearner,
+    learner: BaseLearner,
 ) -> list[SlurmTask]:
     """Update pending tasks by filtering out done tasks and setting results for completed ones."""
     new_pending_tasks = []

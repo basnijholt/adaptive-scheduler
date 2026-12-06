@@ -17,7 +17,7 @@ import tempfile
 import time
 import uuid
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import datetime, timedelta, timezone
@@ -29,6 +29,8 @@ from typing import (
     TYPE_CHECKING,
     Any,
     Literal,
+    cast,
+    overload,
 )
 from typing import (
     get_args as get_type_args,
@@ -49,7 +51,7 @@ from rich.progress import (
 from tqdm import tqdm, tqdm_notebook
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable
     from multiprocessing.managers import ListProxy
 
     from rich.progress import TaskID
@@ -135,10 +137,10 @@ def split(seq: Iterable, n_parts: int) -> Iterable[tuple]:
 
 
 def split_in_balancing_learners(
-    learners: list[adaptive.BaseLearner],
+    learners: Sequence[adaptive.BaseLearner],
     fnames: list[str] | list[Path],
     n_parts: int,
-    strategy: str = "npoints",
+    strategy: Literal["loss_improvements", "loss", "npoints", "cycle"] = "npoints",
 ) -> tuple[list[adaptive.BaseLearner], list[list[str]] | list[list[Path]]]:
     r"""Split a list of learners and fnames into `adaptive.BalancingLearner`\s.
 
@@ -158,7 +160,7 @@ def split_in_balancing_learners(
     new_learners, new_fnames
 
     """
-    new_learners = []
+    new_learners: list[adaptive.BaseLearner] = []
     new_fnames = []
     for x in split(zip(learners, fnames, strict=True), n_parts):
         learners_part, fnames_part = zip(*x, strict=True)
@@ -218,7 +220,7 @@ def split_sequence_learner(
 
 def split_sequence_in_sequence_learners(
     function: Callable[[Any], Any],
-    sequence: Sequence[Any],
+    sequence: Iterable[Any],
     n_learners: int,
     folder: str | Path = "",
 ) -> tuple[list[adaptive.SequenceLearner], list[str]]:
@@ -324,8 +326,9 @@ def _get_npoints(learner: adaptive.BaseLearner) -> int | None:
     with suppress(AttributeError):
         return learner.npoints
     with suppress(AttributeError):
-        # If the Learner is a BalancingLearner
-        return sum(learner.npoints for learner in learner.learners)
+        # Some composite learners expose child learners instead of npoints.
+        children: Iterable[adaptive.BaseLearner] = getattr(learner, "learners")  # noqa: B009
+        return sum(child.npoints for child in children)
     return None
 
 
@@ -771,6 +774,30 @@ def fname_to_learner_fname(
     return p.with_name(new_name)
 
 
+@overload
+def fname_to_learner(
+    fname: str | list[str] | Path | list[Path],
+    *,
+    return_initializer: Literal[False] = False,
+) -> adaptive.BaseLearner: ...
+
+
+@overload
+def fname_to_learner(
+    fname: str | list[str] | Path | list[Path],
+    *,
+    return_initializer: Literal[True],
+) -> tuple[adaptive.BaseLearner, Callable[[], None] | None]: ...
+
+
+@overload
+def fname_to_learner(
+    fname: str | list[str] | Path | list[Path],
+    *,
+    return_initializer: bool,
+) -> tuple[adaptive.BaseLearner, Callable[[], None] | None] | adaptive.BaseLearner: ...
+
+
 def fname_to_learner(
     fname: str | list[str] | Path | list[Path],
     *,
@@ -1033,7 +1060,7 @@ class _TimeGoal:
 
 def smart_goal(
     goal: GoalTypes,
-    learners: list[adaptive.BaseLearner],
+    learners: Sequence[adaptive.BaseLearner],
 ) -> Callable[[adaptive.BaseLearner], bool]:
     """Extract a goal from the learners.
 
@@ -1065,7 +1092,8 @@ def smart_goal(
             msg = "Multiple learner types found."
             raise TypeError(msg)
         if isinstance(learners[0], adaptive.SequenceLearner):
-            return adaptive.SequenceLearner.done
+            # The generated goal is for this homogeneous set of SequenceLearners.
+            return cast("Callable[[adaptive.BaseLearner], bool]", adaptive.SequenceLearner.done)
         warnings.warn(
             "Goal is None which means the learners continue forever!",
             stacklevel=2,
