@@ -11,7 +11,7 @@ import argparse
 import os
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import suppress
-from typing import TYPE_CHECKING, Any, get_args
+from typing import TYPE_CHECKING, Any, cast, get_args
 
 import adaptive
 import cloudpickle
@@ -25,7 +25,13 @@ from adaptive_scheduler.utils import (
 )
 
 if TYPE_CHECKING:
+    from typing import Protocol
+
     from adaptive_scheduler.utils import EXECUTOR_TYPES
+
+    class _LearnerFileIO(Protocol):
+        def load(self, fname: str | list[str], /) -> None: ...
+        def save(self, fname: str | list[str], /) -> None: ...
 
 
 if os.environ.get("EXECUTOR_TYPE") == "mpi4py":
@@ -137,8 +143,10 @@ def main() -> None:
     if args.executor_type in ("process-pool", "sequential"):
         learner.function = WrappedFunction(learner.function)
 
+    # The server pairs each learner with the filename(s) its load/save methods accept.
+    learner_io = cast("_LearnerFileIO", learner)
     with suppress(Exception):
-        learner.load(fname)
+        learner_io.load(fname)
     npoints_start = learner.npoints
 
     executor = _get_executor(
@@ -169,7 +177,7 @@ def main() -> None:
     runner.ioloop.run_until_complete(runner.task)
 
     # save once more after the runner is done
-    learner.save(fname)
+    learner_io.save(fname)
 
     if args.save_dataframe:
         save_method(learner)
