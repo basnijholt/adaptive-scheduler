@@ -9,7 +9,7 @@ repos:
       - id: debug-statements
       - id: check-ast
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: "v0.17.6"
+    rev: "v0.17.7"
     hooks:
       - id: ruff-check
         exclude: docs/source/conf.py|ipynb_filter.py
